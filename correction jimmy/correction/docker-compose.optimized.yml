@@ -1,0 +1,79 @@
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.optimized
+
+    # WEB_PORT permet de changer le port sans éditer le fichier :
+    # WEB_PORT=8080 docker compose ... up
+    ports:
+      - "${WEB_PORT:-1234}:80"
+
+    # Un simple depends_on impose seulement l'ordre de démarrage. La condition
+    # healthy attend que MySQL accepte réellement les connexions, ce qui retire
+    # le sleep arbitraire et le script grant_bdd.sh.
+    depends_on:
+      db:
+        condition: service_healthy
+
+    # Contrairement à "always", un arrêt manuel reste respecté.
+    restart: unless-stopped
+
+    # Limites directement comprises par Docker Compose (hors mode Swarm).
+    cpus: 0.50
+    mem_limit: 512m
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+    # Aucun volume anonyme ne masque les sources présentes dans l'image.
+    # Cela évite aussi de servir une ancienne copie persistée après un rebuild.
+
+  db:
+    image: mysql:8.0
+
+    environment:
+      # Le mot de passe root peut être injecté depuis l'environnement. Les
+      # identifiants applicatifs restent alignés avec config_afpabike_docker.ini.
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:-root}"
+      MYSQL_DATABASE: gestion_afpabike_db
+      MYSQL_USER: afpabike
+      MYSQL_PASSWORD: afpabike
+
+    # MySQL crée MYSQL_DATABASE et accorde automatiquement les droits à
+    # MYSQL_USER. Le script GRANT et le client MySQL dans l'image web sont donc
+    # inutiles. Le dump est monté seulement dans le service qui l'utilise.
+    volumes:
+      - db-data:/var/lib/mysql
+      - ./Crebas_AfpaBike_v1-1_with_values.sql:/docker-entrypoint-initdb.d/10-schema.sql:ro
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - mysqladmin ping -h 127.0.0.1 -uroot --password="$${MYSQL_ROOT_PASSWORD}" --silent
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+    restart: unless-stopped
+    stop_grace_period: 30s
+    cpus: 0.50
+    mem_limit: 512m
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+    # Aucun port hôte n'est publié : le service web atteint MySQL sur db:3306
+    # via le réseau privé créé automatiquement par Compose.
+
+# Un volume nommé est géré par Docker et ne dépend pas des permissions d'un
+# dossier hôte. Il reste persistant, tout en laissant ./db-data d'origine intact.
+volumes:
+  db-data:

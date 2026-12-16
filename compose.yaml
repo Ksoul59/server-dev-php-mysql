@@ -1,0 +1,79 @@
+# =============================================================================
+# compose.yaml — Stack AfpaBike (PHP 8.2/Apache + MySQL 8.0)
+# =============================================================================
+# Version corrigée et sécurisée par l'équipe DevOps (style PROJET06).
+---
+services:
+  # ---------------------------------------------------------------------------
+  # Service 1 : Base de données MySQL 8.0
+  # ---------------------------------------------------------------------------
+  db:
+    image: "${MYSQL_IMAGE:-mysql:8.0}"
+    restart: unless-stopped
+    environment:
+      # Variables lues depuis le fichier .env (jamais en dur dans le YAML !)
+      MYSQL_ROOT_PASSWORD: "${DB_ROOT_PASSWORD:?Set DB_ROOT_PASSWORD in .env}"
+      MYSQL_DATABASE: "${DB_NAME:?Set DB_NAME in .env}"
+      MYSQL_USER: "${DB_USER:?Set DB_USER in .env}"
+      MYSQL_PASSWORD: "${DB_PASSWORD:?Set DB_PASSWORD in .env}"
+    volumes:
+      # Volume nommé Docker pour persister les données MySQL (évite les soucis de droits ./db-data)
+      - mysql_data:/var/lib/mysql
+      # Injection automatique du dump SQL au PREMIER démarrage uniquement
+      - ./Crebas_AfpaBike_v1-1_with_values.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    networks:
+      - afpabike_net
+    # Healthcheck : permet au service "web" d'attendre que MySQL soit vraiment prêt
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${DB_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ---------------------------------------------------------------------------
+  # Service 2 : Serveur Web PHP 8.2 + Apache (image buildée depuis Dockerfile)
+  # ---------------------------------------------------------------------------
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    # Attend que MySQL soit "healthy" avant de démarrer Apache
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      # Lié uniquement à 127.0.0.1 dans la VM (accès via tunnel SSH, comme PROJET06)
+      - "${APP_BIND_ADDRESS:-127.0.0.1}:${APP_HTTP_PORT:-8080}:80"
+    networks:
+      - afpabike_net
+    environment:
+      APACHE_LOG_DIR: /var/log/apache2
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1/ >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+# -----------------------------------------------------------------------------
+# Volumes nommés (gérés par Docker)
+# -----------------------------------------------------------------------------
+volumes:
+  mysql_data:
+
+# -----------------------------------------------------------------------------
+# Réseau interne isolé (remplace l'ancien "webnet2: external: true" qui bloquait)
+# -----------------------------------------------------------------------------
+networks:
+  afpabike_net:
+    driver: bridge

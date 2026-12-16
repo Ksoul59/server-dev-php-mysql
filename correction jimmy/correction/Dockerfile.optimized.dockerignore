@@ -1,0 +1,12 @@
+# Ce fichier est automatiquement utilisé avec Dockerfile.optimized.
+# Une liste d'inclusion réduit fortement le contexte de build, surtout si
+# db-data contient déjà une base volumineuse. Cela accélère son transfert au
+# moteur Docker et évite d'envoyer des données de base au builder.
+**
+!files/
+!files/**
+!modules/
+!modules/**
+!web/
+!web/**
+!config_afpabike_docker.ini

@@ -1,0 +1,30 @@
+# syntax=docker/dockerfile:1
+
+FROM php:8.2-apache
+
+# Une seule couche suffit : moins de couches et compilation parallèle des
+# extensions. docker-php-ext-install active déjà les extensions installées,
+# donc docker-php-ext-enable serait redondant.
+#
+# Les outils de diagnostic de l'ancien Dockerfile (vim, nano, SSH, netcat,
+# client MySQL, dos2unix) ne sont pas nécessaires à l'exécution de l'application.
+# Leur retrait diminue la taille de l'image, le temps de build et la surface
+# d'attaque. La base MySQL est initialisée par son propre conteneur.
+RUN docker-php-ext-install -j"$(nproc)" mysqli pdo_mysql \
+    && a2enmod rewrite
+
+# --link permet à BuildKit de mieux réutiliser le cache des couches de fichiers
+# quand l'image PHP de base change. --chown évite une couche RUN chown ultérieure.
+# Avec --link, BuildKit exige un identifiant numérique ; 33:33 correspond à
+# www-data dans l'image PHP officielle basée sur Debian.
+# Les sources les plus susceptibles de changer sont copiées en dernier afin de
+# conserver le cache des couches précédentes pendant les rebuilds.
+COPY --link --chown=33:33 ./files/ /var/www/files/
+COPY --link --chown=33:33 ./modules/ /var/www/modules/
+COPY --link --chown=33:33 ./web/ /var/www/html/
+
+# Dans un réseau Compose, le service MySQL est joignable par son nom "db".
+# Cette configuration remplace l'adresse IP dynamique codée en dur, sans
+# modifier le fichier de configuration d'origine.
+COPY --link --chown=33:33 \
+    ./config_afpabike_docker.ini /var/www/files/config_afpabike_dev.ini
